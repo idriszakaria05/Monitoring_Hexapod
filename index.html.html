@@ -1,0 +1,1328 @@
+<!DOCTYPE html>
+<html lang="id" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KRSRI Hexapod GCS — ESP32-S3 N16R8</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Three.js r128 -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <!-- Google Fonts: Inter & JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet" />
+
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            slatebg: '#0b0f17',
+            panel: '#121826',
+            panelborder: '#1f293d',
+          }
+        }
+      }
+    };
+  </script>
+
+  <style>
+    body {
+      background-color: #0b0f17;
+      color: #e2e8f0;
+      font-family: 'Inter', sans-serif;
+      overflow-x: hidden;
+    }
+    /* Custom Scrollbar Industrial */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #0f1623; }
+    ::-webkit-scrollbar-thumb { background: #334155; border-radius: 9999px; }
+    ::-webkit-scrollbar-thumb:hover { background: #475569; }
+
+    /* Custom Range Slider */
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      background: #1e293b;
+      height: 6px;
+      border-radius: 999px;
+      outline: none;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #06b6d4;
+      cursor: pointer;
+      border: 2px solid #0f172a;
+      box-shadow: 0 0 8px rgba(6, 182, 212, 0.6);
+    }
+    .blink-err {
+      animation: errPulse 0.6s infinite alternate;
+    }
+    @keyframes errPulse {
+      from { border-color: rgba(239, 68, 68, 0.4); box-shadow: 0 0 0 rgba(239, 68, 68, 0); }
+      to { border-color: rgba(239, 68, 68, 1); box-shadow: 0 0 12px rgba(239, 68, 68, 0.55); }
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col selection:bg-cyan-500/30">
+
+  <!-- Toast Container (Pengganti alert) -->
+  <div id="toast-container" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <!-- ================= 1. TOPBAR: BAR KONEKSI DUAL-MODE ================= -->
+  <header class="sticky top-0 z-40 bg-[#0d1320]/95 backdrop-blur border-b border-panelborder px-3 py-2.5 shadow-lg">
+    <div class="max-w-[1680px] mx-auto flex flex-wrap items-center justify-between gap-3">
+      <!-- Brand -->
+      <div class="flex items-center gap-2.5">
+        <div class="w-9 h-9 rounded-lg bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center shadow-md shadow-cyan-500/20">
+          <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/>
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-sm sm:text-base font-bold tracking-wide text-white leading-tight">KRSRI HEXAPOD GCS</h1>
+          <p class="text-[11px] font-mono text-cyan-400">ESP32-S3 N16R8 • 18-DOF IK & ADAPTIVE GAIT</p>
+        </div>
+      </div>
+
+      <!-- Kontrol Koneksi Dual-Mode -->
+      <div class="flex flex-wrap items-center gap-2">
+        <!-- WebSocket -->
+        <div class="flex items-center bg-[#141c2d] border border-slate-700/80 rounded-lg p-1">
+          <input id="ws-url" type="text" value="ws://192.168.4.1/ws"
+            class="bg-transparent text-xs font-mono text-slate-200 px-2 py-1 w-40 sm:w-44 focus:outline-none"
+            placeholder="ws://192.168.4.1/ws" />
+          <button id="btn-ws" onclick="toggleWebSocket()"
+            class="px-2.5 py-1 text-xs font-semibold rounded-md bg-cyan-600 hover:bg-cyan-500 text-white transition">
+            Connect WS
+          </button>
+        </div>
+
+        <!-- Web Serial -->
+        <button id="btn-serial" onclick="toggleSerial()"
+          class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 flex items-center gap-1.5 transition">
+          <svg class="w-3.5 h-3.5 text-amber-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M8 9l3 3-3 3m5 0h3M5 20h14a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/>
+          </svg>
+          <span id="serial-label">USB Serial (115200)</span>
+        </button>
+
+        <!-- Toggle Mode Simulasi -->
+        <label class="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-800/80 border border-slate-700 cursor-pointer select-none">
+          <input id="toggle-sim" type="checkbox" checked onchange="toggleSimMode(this.checked)" class="accent-cyan-500 w-3.5 h-3.5" />
+          <span class="text-xs font-semibold text-slate-200">Mode Simulasi</span>
+        </label>
+      </div>
+
+      <!-- Status Telemetri & Emergency Stop -->
+      <div class="flex items-center gap-2.5">
+        <div class="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-[#141c2d] border border-slate-800 text-xs font-mono">
+          <span id="status-dot" class="w-2.5 h-2.5 rounded-full bg-cyan-400 animate-pulse"></span>
+          <span id="status-text" class="text-cyan-300 font-semibold">SIMULASI</span>
+          <span class="text-slate-600">|</span>
+          <span id="telemetry-hz" class="text-slate-300">30 Hz</span>
+        </div>
+
+        <button onclick="triggerEmergencyStop()"
+          class="px-3.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 active:scale-95 text-white text-xs font-bold tracking-wider shadow-lg shadow-red-600/30 border border-red-400/50 transition flex items-center gap-1.5">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01M5.07 19h13.86c1.54 0 2.5-1.67 1.73-3L13.73 4c-.77-1.33-2.69-1.33-3.46 0L3.34 16c-.77 1.33.19 3 1.73 3z"/>
+          </svg>
+          E-STOP
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- ================= MAIN DASHBOARD GRID ================= -->
+  <main class="flex-1 max-w-[1680px] w-full mx-auto p-3 grid grid-cols-1 lg:grid-cols-12 gap-3">
+
+    <!-- ===== KOLOM KIRI (5 KOLOM): 3D DIGITAL TWIN + ARENA 2D + GRAFIK ===== -->
+    <section class="lg:col-span-5 flex flex-col gap-3">
+      <!-- 2. Visualisasi 3D Digital Twin Hexapod -->
+      <div class="bg-panel border border-panelborder rounded-xl overflow-hidden flex flex-col shadow-lg">
+        <div class="px-3.5 py-2 border-b border-panelborder flex items-center justify-between bg-[#151d2e]">
+          <div class="flex items-center gap-2">
+            <span class="w-2 h-2 rounded-full bg-cyan-400"></span>
+            <h2 class="text-xs font-bold uppercase tracking-wider text-slate-200">3D Digital Twin Hexapod</h2>
+          </div>
+          <div class="flex items-center gap-3 text-[11px] font-mono">
+            <span class="flex items-center gap-1 text-cyan-400"><span class="w-2 h-2 rounded-full bg-cyan-400"></span>Stance</span>
+            <span class="flex items-center gap-1 text-orange-400"><span class="w-2 h-2 rounded-full bg-orange-400"></span>Swing</span>
+            <span class="flex items-center gap-1 text-red-400"><span class="w-2 h-2 rounded-full bg-red-500"></span>Miss</span>
+          </div>
+        </div>
+        <div id="three-container" class="relative w-full h-64 sm:h-72 bg-[#0a0f18] cursor-grab active:cursor-grabbing">
+          <!-- Overlay HUD IMU -->
+          <div class="absolute top-2 left-2 pointer-events-none bg-slate-950/75 backdrop-blur-sm border border-slate-800 rounded-lg px-2.5 py-1.5 text-[11px] font-mono space-y-0.5">
+            <div class="text-slate-400">PITCH: <span id="hud-pitch" class="text-cyan-300 font-semibold">0.0°</span></div>
+            <div class="text-slate-400">ROLL : <span id="hud-roll" class="text-emerald-300 font-semibold">0.0°</span></div>
+            <div class="text-slate-400">YAW  : <span id="hud-yaw" class="text-amber-300 font-semibold">0.0°</span></div>
+          </div>
+          <!-- Overlay Peringatan Miss Sudut -->
+          <div id="hud-miss-banner" class="hidden absolute top-2 right-2 bg-red-600/90 text-white text-[11px] font-bold px-2.5 py-1 rounded-md shadow-lg animate-pulse">
+            ⚠ MISS SUDUT TERDETEKSI!
+          </div>
+          <div class="absolute bottom-2 right-2 pointer-events-none text-[10px] text-slate-500 font-mono">
+            Drag: Putar Kamera • Scroll: Zoom
+          </div>
+        </div>
+      </div>
+
+      <!-- 3. Peta Arena KRSRI & Jejak Jalan (2D Canvas) -->
+      <div class="bg-panel border border-panelborder rounded-xl overflow-hidden flex flex-col shadow-lg">
+        <div class="px-3.5 py-2 border-b border-panelborder flex flex-wrap items-center justify-between gap-2 bg-[#151d2e]">
+          <div class="flex items-center gap-2">
+            <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+            <h2 class="text-xs font-bold uppercase tracking-wider text-slate-200">Peta Arena KRSRI & Jejak</h2>
+          </div>
+          <div class="flex items-center gap-2">
+            <select id="terrain-select" onchange="setSimTerrain(this.value)"
+              class="bg-slate-900 border border-slate-700 rounded-md text-[11px] font-semibold text-slate-200 px-2 py-1 focus:outline-none">
+              <option value="flat">Medan: Jalan Rata</option>
+              <option value="broken">Medan: Jalan Pecah</option>
+              <option value="marbles">Medan: Kelereng</option>
+              <option value="stairs">Medan: Naik Tangga</option>
+            </select>
+            <button onclick="resetArenaPos()"
+              class="px-2 py-1 text-[11px] font-semibold rounded-md bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 transition">
+              Reset Posisi
+            </button>
+          </div>
+        </div>
+        <div class="relative w-full h-48 bg-[#0a0f18] p-2">
+          <canvas id="arena-canvas" class="w-full h-full rounded-lg"></canvas>
+          <div class="absolute bottom-3 left-3 bg-slate-950/80 border border-slate-800 rounded px-2 py-0.5 text-[10px] font-mono text-slate-300">
+            POS: X=<span id="arena-x">25.0</span>cm, Y=<span id="arena-y">60.0</span>cm
+          </div>
+        </div>
+      </div>
+
+      <!-- 6b. Grafik Real-Time Pitch, Roll & Miss Sudut -->
+      <div class="bg-panel border border-panelborder rounded-xl overflow-hidden flex flex-col shadow-lg">
+        <div class="px-3.5 py-2 border-b border-panelborder flex items-center justify-between bg-[#151d2e]">
+          <h2 class="text-xs font-bold uppercase tracking-wider text-slate-200">Grafik IMU (Pitch/Roll) & Miss Sudut</h2>
+          <div class="flex items-center gap-3 text-[10px] font-mono">
+            <span class="text-cyan-400">● Pitch</span>
+            <span class="text-emerald-400">● Roll</span>
+            <span class="text-red-400">■ Miss</span>
+          </div>
+        </div>
+        <div class="w-full h-36 bg-[#0a0f18] p-2">
+          <canvas id="chart-canvas" class="w-full h-full"></canvas>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== KOLOM TENGAH (4 KOLOM): MONITOR 18 SERVO + LOG MISS + DATA LOGGER ===== -->
+    <section class="lg:col-span-4 flex flex-col gap-3">
+      <!-- 4. Monitor 18 Sudut Servo & Deteksi Miss Sudut -->
+      <div class="bg-panel border border-panelborder rounded-xl overflow-hidden flex flex-col shadow-lg">
+        <div class="px-3.5 py-2 border-b border-panelborder flex items-center justify-between bg-[#151d2e]">
+          <div class="flex items-center gap-2">
+            <span class="w-2 h-2 rounded-full bg-amber-400"></span>
+            <h2 class="text-xs font-bold uppercase tracking-wider text-slate-200">Monitor 18 Sudut Servo</h2>
+          </div>
+          <span id="miss-total-badge" class="px-2 py-0.5 rounded-full text-[11px] font-mono font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+            MISS: 0
+          </span>
+        </div>
+
+        <!-- Grid 6 Kaki -->
+        <div id="legs-grid" class="p-2.5 grid grid-cols-2 gap-2">
+          <!-- Diisi otomatis oleh JS -->
+        </div>
+      </div>
+
+      <!-- 4b. Log Peringatan Miss Sudut -->
+      <div class="bg-panel border border-panelborder rounded-xl overflow-hidden flex flex-col shadow-lg flex-1 min-h-[170px]">
+        <div class="px-3.5 py-2 border-b border-panelborder flex items-center justify-between bg-[#151d2e]">
+          <h2 class="text-xs font-bold uppercase tracking-wider text-red-400">Log Peringatan Miss Sudut</h2>
+          <button onclick="clearMissLogs()" class="text-[11px] text-slate-400 hover:text-white transition">Bersihkan</button>
+        </div>
+        <div id="miss-log-list" class="p-2.5 overflow-y-auto max-h-44 space-y-1.5 font-mono text-[11px]">
+          <div class="text-slate-500 italic text-center py-4">Belum ada peringatan miss sudut.</div>
+        </div>
+      </div>
+
+      <!-- 6a. Data Logger & Export CSV -->
+      <div class="bg-panel border border-panelborder rounded-xl overflow-hidden shadow-lg">
+        <div class="px-3.5 py-2 border-b border-panelborder flex items-center justify-between bg-[#151d2e]">
+          <h2 class="text-xs font-bold uppercase tracking-wider text-slate-200">Data Logger & Export CSV</h2>
+          <span id="log-count" class="text-[11px] font-mono text-cyan-400">0 baris</span>
+        </div>
+        <div class="p-3 flex flex-wrap items-center gap-2">
+          <button id="btn-record" onclick="toggleRecording()"
+            class="flex-1 py-2 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition flex items-center justify-center gap-1.5">
+            <span id="rec-dot" class="w-2.5 h-2.5 rounded-full bg-white"></span>
+            <span id="rec-label">Mulai Rekam</span>
+          </button>
+          <button onclick="downloadCSV()"
+            class="flex-1 py-2 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold transition flex items-center justify-center gap-1.5">
+            <svg class="w-4 h-4 text-cyan-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/>
+            </svg>
+            Download CSV
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== KOLOM KANAN (3 KOLOM): PANEL PENGATURAN, D-PAD & KALIBRASI TRIM ===== -->
+    <section class="lg:col-span-3 flex flex-col gap-3">
+      <div class="bg-panel border border-panelborder rounded-xl overflow-hidden flex flex-col shadow-lg h-full">
+        <!-- Sub-Tab Header -->
+        <div class="grid grid-cols-2 border-b border-panelborder bg-[#151d2e]">
+          <button id="tab-btn-ctrl" onclick="switchPanelTab('ctrl')"
+            class="py-2.5 text-xs font-bold uppercase tracking-wider text-cyan-400 border-b-2 border-cyan-400 transition">
+            Kontrol & Gait
+          </button>
+          <button id="tab-btn-trim" onclick="switchPanelTab('trim')"
+            class="py-2.5 text-xs font-bold uppercase tracking-wider text-slate-400 hover:text-slate-200 border-b-2 border-transparent transition">
+            Kalibrasi Trim
+          </button>
+        </div>
+
+        <!-- TAB 1: KONTROL & GAIT -->
+        <div id="panel-ctrl" class="p-3.5 space-y-4 overflow-y-auto">
+          <!-- Pilihan Gait -->
+          <div>
+            <label class="block text-[11px] font-bold uppercase text-slate-400 mb-1.5">Pola Langkah (Adaptive Gait)</label>
+            <div class="grid grid-cols-3 gap-1.5">
+              <button id="gait-tripod" onclick="setGait('tripod')" class="gait-btn py-2 rounded-lg text-xs font-bold bg-cyan-600 text-white border border-cyan-400 transition">Tripod</button>
+              <button id="gait-ripple" onclick="setGait('ripple')" class="gait-btn py-2 rounded-lg text-xs font-bold bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-700 transition">Ripple</button>
+              <button id="gait-wave" onclick="setGait('wave')" class="gait-btn py-2 rounded-lg text-xs font-bold bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-700 transition">Wave</button>
+            </div>
+          </div>
+
+          <!-- Sliders Parameter IK -->
+          <div class="space-y-3">
+            <div>
+              <div class="flex justify-between text-xs mb-1">
+                <span class="text-slate-300">Tinggi Langkah (Step H)</span>
+                <span id="val-step-h" class="font-mono text-cyan-400 font-bold">4.0 cm</span>
+              </div>
+              <input id="sl-step-h" type="range" min="2" max="8" step="0.5" value="4.0" oninput="onConfigChange()" class="w-full" />
+            </div>
+
+            <div>
+              <div class="flex justify-between text-xs mb-1">
+                <span class="text-slate-300">Panjang Langkah (Stride)</span>
+                <span id="val-stride" class="font-mono text-cyan-400 font-bold">6.0 cm</span>
+              </div>
+              <input id="sl-stride" type="range" min="2" max="10" step="0.5" value="6.0" oninput="onConfigChange()" class="w-full" />
+            </div>
+
+            <div>
+              <div class="flex justify-between text-xs mb-1">
+                <span class="text-slate-300">Tinggi Bodi (Body H)</span>
+                <span id="val-body-h" class="font-mono text-cyan-400 font-bold">8.0 cm</span>
+              </div>
+              <input id="sl-body-h" type="range" min="5" max="12" step="0.5" value="8.0" oninput="onConfigChange()" class="w-full" />
+            </div>
+
+            <div>
+              <div class="flex justify-between text-xs mb-1">
+                <span class="text-slate-300">Kecepatan (Speed)</span>
+                <span id="val-speed" class="font-mono text-cyan-400 font-bold">1.2x</span>
+              </div>
+              <input id="sl-speed" type="range" min="0.5" max="2.5" step="0.1" value="1.2" oninput="onConfigChange()" class="w-full" />
+            </div>
+
+            <!-- Toggle IMU Body Leveling -->
+            <label class="flex items-center justify-between p-2.5 rounded-lg bg-slate-900/80 border border-slate-800 cursor-pointer">
+              <span class="text-xs font-semibold text-slate-200">IMU Body Leveling (PID)</span>
+              <input id="chk-imu" type="checkbox" checked onchange="onConfigChange()" class="accent-cyan-500 w-4 h-4" />
+            </label>
+          </div>
+
+          <!-- Virtual D-Pad Kontrol Arah -->
+          <div>
+            <label class="block text-[11px] font-bold uppercase text-slate-400 mb-2">Kontrol Arah (Virtual D-Pad)</label>
+            <div class="grid grid-cols-3 gap-2">
+              <button onclick="setMotion(0, 0, 1)" class="py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 active:bg-cyan-600 border border-slate-700 text-xs font-bold text-slate-200 transition">↺ Putar L</button>
+              <button onclick="setMotion(1, 0, 0)" class="py-2.5 rounded-lg bg-cyan-600/20 hover:bg-cyan-600/40 active:bg-cyan-600 border border-cyan-500/50 text-xs font-bold text-cyan-300 transition">▲ Maju</button>
+              <button onclick="setMotion(0, 0, -1)" class="py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 active:bg-cyan-600 border border-slate-700 text-xs font-bold text-slate-200 transition">↻ Putar R</button>
+
+              <button onclick="setMotion(0, 1, 0)" class="py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 active:bg-cyan-600 border border-slate-700 text-xs font-bold text-slate-200 transition">◀ Strafe L</button>
+              <button onclick="setMotion(0, 0, 0)" class="py-2.5 rounded-lg bg-red-600/20 hover:bg-red-600/40 border border-red-500/50 text-xs font-bold text-red-300 transition">■ STOP</button>
+              <button onclick="setMotion(0, -1, 0)" class="py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 active:bg-cyan-600 border border-slate-700 text-xs font-bold text-slate-200 transition">Strafe R ▶</button>
+
+              <div></div>
+              <button onclick="setMotion(-1, 0, 0)" class="py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 active:bg-cyan-600 border border-slate-700 text-xs font-bold text-slate-200 transition">▼ Mundur</button>
+              <div></div>
+            </div>
+            <p class="text-[10px] text-slate-500 mt-2 text-center font-mono">Tip: Naikkan Step H / Stride ekstrem untuk uji deteksi MISS SUDUT.</p>
+          </div>
+        </div>
+
+        <!-- TAB 2: KALIBRASI TRIM SERVO -->
+        <div id="panel-trim" class="hidden p-3.5 space-y-4 overflow-y-auto">
+          <div>
+            <label class="block text-[11px] font-bold uppercase text-slate-400 mb-1.5">Pilih Kaki untuk Trim</label>
+            <select id="trim-leg-select" onchange="loadTrimInputs()"
+              class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs font-semibold text-slate-200 focus:outline-none">
+              <option value="0">Kaki 1 — Depan Kanan (FR)</option>
+              <option value="1">Kaki 2 — Tengah Kanan (MR)</option>
+              <option value="2">Kaki 3 — Belakang Kanan (RR)</option>
+              <option value="3">Kaki 4 — Depan Kiri (FL)</option>
+              <option value="4">Kaki 5 — Tengah Kiri (ML)</option>
+              <option value="5">Kaki 6 — Belakang Kiri (RL)</option>
+            </select>
+          </div>
+
+          <div class="space-y-3">
+            <div>
+              <div class="flex justify-between text-xs mb-1">
+                <span class="text-slate-300">Offset Coxa</span>
+                <span id="val-trim-c" class="font-mono text-amber-400 font-bold">0.0°</span>
+              </div>
+              <input id="sl-trim-c" type="range" min="-15" max="15" step="0.5" value="0" oninput="updateTrimDisplay()" class="w-full" />
+            </div>
+
+            <div>
+              <div class="flex justify-between text-xs mb-1">
+                <span class="text-slate-300">Offset Femur</span>
+                <span id="val-trim-f" class="font-mono text-amber-400 font-bold">0.0°</span>
+              </div>
+              <input id="sl-trim-f" type="range" min="-15" max="15" step="0.5" value="0" oninput="updateTrimDisplay()" class="w-full" />
+            </div>
+
+            <div>
+              <div class="flex justify-between text-xs mb-1">
+                <span class="text-slate-300">Offset Tibia</span>
+                <span id="val-trim-t" class="font-mono text-amber-400 font-bold">0.0°</span>
+              </div>
+              <input id="sl-trim-t" type="range" min="-15" max="15" step="0.5" value="0" oninput="updateTrimDisplay()" class="w-full" />
+            </div>
+          </div>
+
+          <div class="pt-2 space-y-2">
+            <button onclick="sendTrimToESP()"
+              class="w-full py-2.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold shadow-md transition">
+              Kirim Trim ke ESP32
+            </button>
+            <button onclick="resetCurrentTrim()"
+              class="w-full py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-xs font-semibold transition">
+              Reset Trim Kaki Ini (0°)
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    // =========================================================================
+    // 1. STATE GLOBAL & KONFIGURASI ROBOT HEXAPOD
+    // =========================================================================
+    const LEG_NAMES = [
+      "Kaki 1 (FR)", "Kaki 2 (MR)", "Kaki 3 (RR)",
+      "Kaki 4 (FL)", "Kaki 5 (ML)", "Kaki 6 (RL)"
+    ];
+
+    // Dimensi mekanis (cm) untuk perhitungan Inverse Kinematics 3-DOF
+    const L1_COXA = 4.0;
+    const L2_FEMUR = 8.0;
+    const L3_TIBIA = 12.0;
+
+    // Batas mekanis sudut servo (derajat)
+    const LIMITS = {
+      c: [-45, 45],
+      f: [-60, 75],
+      t: [-110, 20]
+    };
+
+    // State Konfigurasi (dikirim ke ESP32 & dipakai Simulasi)
+    const config = {
+      gait: "tripod",
+      step_h: 4.0,
+      stride: 6.0,
+      body_h: 8.0,
+      speed: 1.2,
+      imu_en: true,
+      vx: 0.8,   // Default berjalan pelan di simulasi agar langsung hidup
+      vy: 0.0,
+      wz: 0.0
+    };
+
+    // State Trim Offset per kaki
+    const trims = Array.from({ length: 6 }, () => ({ c: 0, f: 0, t: 0 }));
+
+    // State Telemetri Terkini
+    let telemetry = {
+      t: 0,
+      gait: "tripod",
+      imu: { p: 0, r: 0, y: 0 },
+      pos: { x: 25, y: 60 },
+      legs: Array.from({ length: 6 }, () => ({ c: 0, f: 20, t: -65, err: 0, swing: false })),
+      miss_count: 0
+    };
+
+    // State Koneksi & Simulasi
+    let isSimMode = true;
+    let simTerrain = "flat";
+    let simPhase = 0;
+    let ws = null;
+    let serialPort = null;
+    let serialWriter = null;
+    let serialReader = null;
+    let serialKeepReading = false;
+
+    // State Logger & Grafik
+    let isRecording = false;
+    let recordedRows = [];
+    let trailPoints = [{ x: 25, y: 60 }];
+    const chartHistory = []; // { p, r, miss }
+    const MAX_CHART_POINTS = 90;
+    let lastMissLogTime = 0;
+    let frameCounter = 0;
+    let lastHzTime = performance.now();
+
+    // =========================================================================
+    // 2. TOAST NOTIFICATION (PENGGANTI ALERT)
+    // =========================================================================
+    function showToast(msg, type = "info") {
+      const container = document.getElementById("toast-container");
+      const el = document.createElement("div");
+      const colors = {
+        info: "bg-slate-800 border-cyan-500/60 text-cyan-200",
+        success: "bg-emerald-950/90 border-emerald-500/60 text-emerald-200",
+        error: "bg-red-950/90 border-red-500/60 text-red-200",
+        warn: "bg-amber-950/90 border-amber-500/60 text-amber-200"
+      };
+      el.className = `pointer-events-auto px-3.5 py-2 rounded-lg border text-xs font-semibold shadow-xl backdrop-blur ${colors[type] || colors.info}`;
+      el.textContent = msg;
+      container.appendChild(el);
+      setTimeout(() => el.remove(), 3200);
+    }
+
+    // =========================================================================
+    // 3. INISIALISASI UI 6 KARTU MONITOR SERVO
+    // =========================================================================
+    function initLegCards() {
+      const grid = document.getElementById("legs-grid");
+      grid.innerHTML = "";
+      for (let i = 0; i < 6; i++) {
+        grid.innerHTML += `
+          <div id="leg-card-${i}" class="bg-[#0e1422] border border-slate-800 rounded-lg p-2.5 transition">
+            <div class="flex items-center justify-between mb-1.5">
+              <span class="text-[11px] font-bold text-slate-200">${LEG_NAMES[i]}</span>
+              <span id="leg-badge-${i}" class="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-emerald-500/15 text-emerald-400">OK</span>
+            </div>
+            <div class="grid grid-cols-3 gap-1 text-center font-mono text-[11px]">
+              <div class="bg-slate-900/90 rounded py-1">
+                <div class="text-[9px] text-slate-500">COXA</div>
+                <div id="leg-${i}-c" class="text-cyan-300 font-semibold">0.0°</div>
+              </div>
+              <div class="bg-slate-900/90 rounded py-1">
+                <div class="text-[9px] text-slate-500">FEMUR</div>
+                <div id="leg-${i}-f" class="text-emerald-300 font-semibold">0.0°</div>
+              </div>
+              <div class="bg-slate-900/90 rounded py-1">
+                <div class="text-[9px] text-slate-500">TIBIA</div>
+                <div id="leg-${i}-t" class="text-amber-300 font-semibold">0.0°</div>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+    }
+
+    // =========================================================================
+    // 4. MESIN SIMULASI NYATA: INVERSE KINEMATICS 3-DOF & KURVA BEZIER
+    // =========================================================================
+    function solveIK3DOF(x, y, z) {
+      let err = 0;
+      const coxaRad = Math.atan2(y, x);
+      let cDeg = coxaRad * (180 / Math.PI);
+
+      const r = Math.sqrt(x * x + y * y) - L1_COXA;
+      const d = Math.sqrt(r * r + z * z);
+
+      // Cek jangkauan mekanis (IK Unreachable)
+      const maxReach = L2_FEMUR + L3_TIBIA - 0.1;
+      const minReach = Math.abs(L2_FEMUR - L3_TIBIA) + 0.1;
+      let dClamped = d;
+      if (d > maxReach || d < minReach) {
+        err |= 1; // IK Unreachable
+        dClamped = Math.max(minReach, Math.min(maxReach, d));
+      }
+
+      const cosAlpha = (L2_FEMUR * L2_FEMUR + dClamped * dClamped - L3_TIBIA * L3_TIBIA) / (2 * L2_FEMUR * dClamped);
+      const cosBeta = (L2_FEMUR * L2_FEMUR + L3_TIBIA * L3_TIBIA - dClamped * dClamped) / (2 * L2_FEMUR * L3_TIBIA);
+
+      const alpha = Math.acos(Math.max(-1, Math.min(1, cosAlpha)));
+      const beta = Math.acos(Math.max(-1, Math.min(1, cosBeta)));
+      const gamma = Math.atan2(z, r);
+
+      let fDeg = (gamma + alpha) * (180 / Math.PI);
+      let tDeg = (beta - Math.PI) * (180 / Math.PI);
+
+      // Cek batas mekanis servo (Limit Clamped)
+      const clamp = (val, min, max) => {
+        if (val < min) { err |= 2; return min; }
+        if (val > max) { err |= 2; return max; }
+        return val;
+      };
+
+      cDeg = clamp(cDeg, LIMITS.c[0], LIMITS.c[1]);
+      fDeg = clamp(fDeg, LIMITS.f[0], LIMITS.f[1]);
+      tDeg = clamp(tDeg, LIMITS.t[0], LIMITS.t[1]);
+
+      return { c: cDeg, f: fDeg, t: tDeg, err };
+    }
+
+    function stepSimulation(dt) {
+      const now = performance.now();
+      const isMoving = Math.abs(config.vx) > 0.01 || Math.abs(config.vy) > 0.01 || Math.abs(config.wz) > 0.01;
+      if (isMoving) {
+        simPhase = (simPhase + dt * config.speed * 0.9) % 1.0;
+      }
+
+      // Simulasi gangguan medan terhadap IMU
+      let terrainPitch = 0, terrainRoll = 0;
+      if (simTerrain === "broken") {
+        terrainPitch = Math.sin(now * 0.005) * 6.5;
+        terrainRoll = Math.cos(now * 0.006) * 7.0;
+      } else if (simTerrain === "marbles") {
+        terrainPitch = Math.sin(now * 0.011) * 3.5;
+        terrainRoll = Math.sin(now * 0.013) * 4.0;
+      } else if (simTerrain === "stairs") {
+        terrainPitch = 14.0 + Math.sin(now * 0.004) * 2.0;
+        terrainRoll = Math.cos(now * 0.005) * 2.5;
+      }
+
+      // Jika IMU Body Leveling aktif, kemiringan bodi diredam 80%
+      const damp = config.imu_en ? 0.2 : 1.0;
+      telemetry.imu.p = terrainPitch * damp;
+      telemetry.imu.r = terrainRoll * damp;
+      telemetry.imu.y = (telemetry.imu.y + config.wz * dt * 35 + 360) % 360;
+
+      // Update posisi robot di Arena 2D
+      const yawRad = telemetry.imu.y * (Math.PI / 180);
+      const speedCm = config.stride * config.speed * 1.4;
+      const dx = (config.vx * Math.cos(yawRad) - config.vy * Math.sin(yawRad)) * speedCm * dt;
+      const dy = (config.vx * Math.sin(yawRad) + config.vy * Math.cos(yawRad)) * speedCm * dt;
+
+      telemetry.pos.x = Math.max(8, Math.min(292, telemetry.pos.x + dx));
+      telemetry.pos.y = Math.max(8, Math.min(112, telemetry.pos.y + dy));
+
+      if (isMoving && (Math.hypot(dx, dy) > 0.05)) {
+        const last = trailPoints[trailPoints.length - 1];
+        if (!last || Math.hypot(telemetry.pos.x - last.x, telemetry.pos.y - last.y) > 2.0) {
+          trailPoints.push({ x: telemetry.pos.x, y: telemetry.pos.y });
+          if (trailPoints.length > 350) trailPoints.shift();
+        }
+      }
+
+      // Phase offset per gait
+      const offsets = {
+        tripod: [0.0, 0.5, 0.0, 0.5, 0.0, 0.5],
+        ripple: [0.0, 0.33, 0.66, 0.5, 0.83, 0.16],
+        wave:   [0.0, 0.166, 0.333, 0.5, 0.666, 0.833]
+      }[config.gait];
+
+      const duty = config.gait === "tripod" ? 0.5 : (config.gait === "ripple" ? 0.33 : 0.17);
+      let missCount = 0;
+
+      for (let i = 0; i < 6; i++) {
+        const p = (simPhase + offsets[i]) % 1.0;
+        const isSwing = isMoving && p < duty;
+
+        // Kurva Bezier kuadratik untuk ayunan kaki
+        let strideOffset = 0;
+        let liftZ = 0;
+        if (isMoving) {
+          if (isSwing) {
+            const u = p / duty; // 0..1
+            strideOffset = (u - 0.5) * config.stride;
+            liftZ = 4 * u * (1 - u) * config.step_h;
+          } else {
+            const u = (p - duty) / (1 - duty);
+            strideOffset = (0.5 - u) * config.stride;
+            liftZ = 0;
+          }
+        }
+
+        // Koordinat target kaki lokal (cm)
+        const sideSign = i < 3 ? 1 : -1;
+        const targetX = 12.5 + Math.abs(config.vy) * strideOffset * 0.6;
+        const targetY = strideOffset * (config.vx || (config.wz * sideSign) || 0.5);
+        const targetZ = -config.body_h + liftZ;
+
+        const ik = solveIK3DOF(targetX, targetY, targetZ);
+        if (ik.err > 0) missCount++;
+
+        telemetry.legs[i] = {
+          c: ik.c + trims[i].c,
+          f: ik.f + trims[i].f,
+          t: ik.t + trims[i].t,
+          err: ik.err,
+          swing: isSwing
+        };
+      }
+
+      telemetry.t = Math.floor(now);
+      telemetry.gait = config.gait;
+      telemetry.miss_count = missCount;
+    }
+
+    // =========================================================================
+    // 5. VISUALISASI 3D DIGITAL TWIN (THREE.JS)
+    // =========================================================================
+    let scene, camera, renderer, bodyGroup;
+    const legMeshes = [];
+    let camTheta = 0.75, camPhi = 0.85, camDist = 42;
+    let isDragging = false, prevMouse = { x: 0, y: 0 };
+
+    function initThreeJS() {
+      const container = document.getElementById("three-container");
+      scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x0a0f18);
+
+      camera = new THREE.PerspectiveCamera(45, container.clientWidth / container.clientHeight, 0.1, 200);
+      updateCameraPos();
+
+      renderer = new THREE.WebGLRenderer({ antialias: true });
+      renderer.setSize(container.clientWidth, container.clientHeight);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      container.appendChild(renderer.domElement);
+
+      // Pencahayaan
+      scene.add(new THREE.AmbientLight(0xffffff, 0.55));
+      const dirLight = new THREE.DirectionalLight(0x38bdf8, 0.9);
+      dirLight.position.set(20, 35, 20);
+      scene.add(dirLight);
+      const backLight = new THREE.DirectionalLight(0xf97316, 0.4);
+      backLight.position.set(-20, 15, -20);
+      scene.add(backLight);
+
+      // Grid Lantai
+      const grid = new THREE.GridHelper(60, 24, 0x1e293b, 0x111827);
+      grid.position.y = -8;
+      scene.add(grid);
+
+      // Bodi Hexapod
+      bodyGroup = new THREE.Group();
+      scene.add(bodyGroup);
+
+      const chassisGeo = new THREE.BoxGeometry(10, 2.2, 16);
+      const chassisMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4, metalness: 0.6 });
+      const chassis = new THREE.Mesh(chassisGeo, chassisMat);
+      bodyGroup.add(chassis);
+
+      // Indikator Depan (LED Cyan)
+      const headGeo = new THREE.BoxGeometry(4, 0.8, 1);
+      const headMat = new THREE.MeshBasicMaterial({ color: 0x06b6d4 });
+      const head = new THREE.Mesh(headGeo, headMat);
+      head.position.set(0, 0.5, 8.2);
+      bodyGroup.add(head);
+
+      // Posisi pangkal 6 kaki pada bodi
+      const mounts = [
+        { x:  5, z:  6.5, yaw: -0.45 }, // FR
+        { x:  5, z:  0.0, yaw:  0.00 }, // MR
+        { x:  5, z: -6.5, yaw:  0.45 }, // RR
+        { x: -5, z:  6.5, yaw:  Math.PI + 0.45 }, // FL
+        { x: -5, z:  0.0, yaw:  Math.PI },        // ML
+        { x: -5, z: -6.5, yaw:  Math.PI - 0.45 }  // RL
+      ];
+
+      mounts.forEach((m) => {
+        const mountGroup = new THREE.Group();
+        mountGroup.position.set(m.x, 0, m.z);
+        mountGroup.rotation.y = m.yaw;
+        bodyGroup.add(mountGroup);
+
+        const mat = new THREE.MeshStandardMaterial({ color: 0x06b6d4, roughness: 0.35, metalness: 0.5 });
+
+        // Coxa
+        const coxaPivot = new THREE.Group();
+        mountGroup.add(coxaPivot);
+        const coxaMesh = new THREE.Mesh(new THREE.BoxGeometry(L1_COXA, 1.1, 1.1), mat);
+        coxaMesh.position.x = L1_COXA / 2;
+        coxaPivot.add(coxaMesh);
+
+        // Femur
+        const femurPivot = new THREE.Group();
+        femurPivot.position.x = L1_COXA;
+        coxaPivot.add(femurPivot);
+        const femurMesh = new THREE.Mesh(new THREE.BoxGeometry(L2_FEMUR, 1.0, 1.0), mat);
+        femurMesh.position.x = L2_FEMUR / 2;
+        femurPivot.add(femurMesh);
+
+        // Tibia
+        const tibiaPivot = new THREE.Group();
+        tibiaPivot.position.x = L2_FEMUR;
+        femurPivot.add(tibiaPivot);
+        const tibiaMesh = new THREE.Mesh(new THREE.BoxGeometry(L3_TIBIA, 0.75, 0.75), mat);
+        tibiaMesh.position.x = L3_TIBIA / 2;
+        tibiaPivot.add(tibiaMesh);
+
+        legMeshes.push({ coxaPivot, femurPivot, tibiaPivot, mat });
+      });
+
+      // Interaksi Kamera Orbit
+      const dom = renderer.domElement;
+      dom.addEventListener("mousedown", e => { isDragging = true; prevMouse = { x: e.clientX, y: e.clientY }; });
+      window.addEventListener("mouseup", () => { isDragging = false; });
+      window.addEventListener("mousemove", e => {
+        if (!isDragging) return;
+        camTheta -= (e.clientX - prevMouse.x) * 0.008;
+        camPhi = Math.max(0.2, Math.min(1.45, camPhi - (e.clientY - prevMouse.y) * 0.008));
+        prevMouse = { x: e.clientX, y: e.clientY };
+        updateCameraPos();
+      });
+      dom.addEventListener("wheel", e => {
+        e.preventDefault();
+        camDist = Math.max(20, Math.min(75, camDist + e.deltaY * 0.03));
+        updateCameraPos();
+      }, { passive: false });
+
+      window.addEventListener("resize", () => {
+        camera.aspect = container.clientWidth / container.clientHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(container.clientWidth, container.clientHeight);
+      });
+    }
+
+    function updateCameraPos() {
+      camera.position.x = camDist * Math.sin(camPhi) * Math.cos(camTheta);
+      camera.position.y = camDist * Math.cos(camPhi);
+      camera.position.z = camDist * Math.sin(camPhi) * Math.sin(camTheta);
+      camera.lookAt(0, -2, 0);
+    }
+
+    function updateThreeScene() {
+      const deg2rad = Math.PI / 180;
+      bodyGroup.rotation.x = telemetry.imu.p * deg2rad;
+      bodyGroup.rotation.z = -telemetry.imu.r * deg2rad;
+      bodyGroup.position.y = (config.body_h - 8.0) * 0.6;
+
+      const flashRed = Math.floor(performance.now() / 180) % 2 === 0;
+
+      telemetry.legs.forEach((leg, i) => {
+        const m = legMeshes[i];
+        m.coxaPivot.rotation.y = leg.c * deg2rad;
+        m.femurPivot.rotation.z = leg.f * deg2rad;
+        m.tibiaPivot.rotation.z = leg.t * deg2rad;
+
+        if (leg.err > 0) {
+          m.mat.color.setHex(flashRed ? 0xef4444 : 0x7f1d1d);
+        } else if (leg.swing) {
+          m.mat.color.setHex(0xf97316); // Oranye (Swing)
+        } else {
+          m.mat.color.setHex(0x06b6d4); // Cyan (Stance)
+        }
+      });
+
+      renderer.render(scene, camera);
+    }
+
+    // =========================================================================
+    // 6. PETA ARENA KRSRI (2D CANVAS) & GRAFIK IMU
+    // =========================================================================
+    function drawArena2D() {
+      const canvas = document.getElementById("arena-canvas");
+      const rect = canvas.getBoundingClientRect();
+      if (canvas.width !== rect.width || canvas.height !== rect.height) {
+        canvas.width = rect.width;
+        canvas.height = rect.height;
+      }
+      const ctx = canvas.getContext("2d");
+      const W = canvas.width, H = canvas.height;
+      ctx.clearRect(0, 0, W, H);
+
+      // Skala Arena: 300cm x 120cm
+      const sx = W / 300;
+      const sy = H / 120;
+
+      // Zona Arena KRSRI
+      const zones = [
+        { x: 0,   w: 45,  color: "rgba(16, 185, 129, 0.14)", label: "START" },
+        { x: 45,  w: 60,  color: "rgba(245, 158, 11, 0.12)", label: "JALAN PECAH" },
+        { x: 105, w: 55,  color: "rgba(56, 189, 248, 0.12)", label: "KELERENG" },
+        { x: 160, w: 50,  color: "rgba(239, 68, 68, 0.14)",  label: "ZONA KORBAN" },
+        { x: 210, w: 50,  color: "rgba(168, 85, 247, 0.14)", label: "TANGGA" },
+        { x: 260, w: 40,  color: "rgba(34, 197, 94, 0.18)",  label: "FINISH" }
+      ];
+
+      zones.forEach(z => {
+        ctx.fillStyle = z.color;
+        ctx.fillRect(z.x * sx, 0, z.w * sx, H);
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.2)";
+        ctx.strokeRect(z.x * sx, 0, z.w * sx, H);
+        ctx.fillStyle = "rgba(203, 213, 225, 0.7)";
+        ctx.font = "bold 9px JetBrains Mono";
+        ctx.textAlign = "center";
+        ctx.fillText(z.label, (z.x + z.w / 2) * sx, 13);
+      });
+
+      // Jejak lintasan (Breadcrumb trail)
+      if (trailPoints.length > 1) {
+        ctx.beginPath();
+        ctx.strokeStyle = "#06b6d4";
+        ctx.lineWidth = 2;
+        trailPoints.forEach((pt, idx) => {
+          const px = pt.x * sx, py = pt.y * sy;
+          if (idx === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        });
+        ctx.stroke();
+      }
+
+      // Ikon Robot & Arah Hadap (Yaw)
+      const rx = telemetry.pos.x * sx;
+      const ry = telemetry.pos.y * sy;
+      const yawRad = telemetry.imu.y * (Math.PI / 180);
+
+      ctx.save();
+      ctx.translate(rx, ry);
+      ctx.rotate(yawRad);
+      ctx.fillStyle = telemetry.miss_count > 0 ? "#ef4444" : "#38bdf8";
+      ctx.beginPath();
+      ctx.moveTo(9, 0);
+      ctx.lineTo(-6, -6);
+      ctx.lineTo(-4, 0);
+      ctx.lineTo(-6, 6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    function drawChart() {
+      const canvas = document.getElementById("chart-canvas");
+      const rect = canvas.getBoundingClientRect();
+      if (canvas.width !== rect.width || canvas.height !== rect.height) {
+        canvas.width = rect.width;
+        canvas.height = rect.height;
+      }
+      const ctx = canvas.getContext("2d");
+      const W = canvas.width, H = canvas.height;
+      ctx.clearRect(0, 0, W, H);
+
+      // Garis tengah 0°
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.18)";
+      ctx.beginPath();
+      ctx.moveTo(0, H / 2);
+      ctx.lineTo(W, H / 2);
+      ctx.stroke();
+
+      if (chartHistory.length < 2) return;
+      const stepX = W / (MAX_CHART_POINTS - 1);
+
+      // Bar Miss Sudut
+      chartHistory.forEach((d, idx) => {
+        if (d.miss > 0) {
+          ctx.fillStyle = "rgba(239, 68, 68, 0.45)";
+          const bh = Math.min(H, (d.miss / 6) * H);
+          ctx.fillRect(idx * stepX - 1.5, H - bh, 3, bh);
+        }
+      });
+
+      const plotLine = (key, color) => {
+        ctx.beginPath();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.8;
+        chartHistory.forEach((d, idx) => {
+          const x = idx * stepX;
+          const y = H / 2 - (d[key] / 25) * (H / 2);
+          if (idx === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+      };
+
+      plotLine("p", "#22d3ee"); // Pitch
+      plotLine("r", "#34d399"); // Roll
+    }
+
+    // =========================================================================
+    // 7. UPDATE UI TELEMETRI, LOG MISS & RECORDER
+    // =========================================================================
+    function updateTelemetryUI() {
+      document.getElementById("hud-pitch").textContent = telemetry.imu.p.toFixed(1) + "°";
+      document.getElementById("hud-roll").textContent = telemetry.imu.r.toFixed(1) + "°";
+      document.getElementById("hud-yaw").textContent = telemetry.imu.y.toFixed(1) + "°";
+      document.getElementById("arena-x").textContent = telemetry.pos.x.toFixed(1);
+      document.getElementById("arena-y").textContent = telemetry.pos.y.toFixed(1);
+
+      const banner = document.getElementById("hud-miss-banner");
+      const totalBadge = document.getElementById("miss-total-badge");
+      if (telemetry.miss_count > 0) {
+        banner.classList.remove("hidden");
+        totalBadge.textContent = `MISS: ${telemetry.miss_count}`;
+        totalBadge.className = "px-2 py-0.5 rounded-full text-[11px] font-mono font-bold bg-red-500/20 text-red-400 border border-red-500/50";
+      } else {
+        banner.classList.add("hidden");
+        totalBadge.textContent = "MISS: 0";
+        totalBadge.className = "px-2 py-0.5 rounded-full text-[11px] font-mono font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30";
+      }
+
+      const now = performance.now();
+      telemetry.legs.forEach((leg, i) => {
+        document.getElementById(`leg-${i}-c`).textContent = leg.c.toFixed(1) + "°";
+        document.getElementById(`leg-${i}-f`).textContent = leg.f.toFixed(1) + "°";
+        document.getElementById(`leg-${i}-t`).textContent = leg.t.toFixed(1) + "°";
+
+        const card = document.getElementById(`leg-card-${i}`);
+        const badge = document.getElementById(`leg-badge-${i}`);
+        if (leg.err > 0) {
+          card.classList.add("blink-err");
+          const label = leg.err === 1 ? "UNREACH" : (leg.err === 2 ? "LIMIT" : "MISS+LIM");
+          badge.textContent = label;
+          badge.className = "px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-red-600 text-white";
+
+          if (now - lastMissLogTime > 900) {
+            appendMissLog(i, leg.err);
+            lastMissLogTime = now;
+          }
+        } else {
+          card.classList.remove("blink-err");
+          badge.textContent = "OK";
+          badge.className = "px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-emerald-500/15 text-emerald-400";
+        }
+      });
+
+      // Grafik history
+      chartHistory.push({ p: telemetry.imu.p, r: telemetry.imu.r, miss: telemetry.miss_count });
+      if (chartHistory.length > MAX_CHART_POINTS) chartHistory.shift();
+
+      // Rekam CSV jika aktif
+      if (isRecording) {
+        const row = [
+          new Date().toISOString(),
+          telemetry.gait,
+          telemetry.imu.p.toFixed(2),
+          telemetry.imu.r.toFixed(2),
+          telemetry.imu.y.toFixed(2),
+          telemetry.pos.x.toFixed(2),
+          telemetry.pos.y.toFixed(2),
+          ...telemetry.legs.flatMap(l => [l.c.toFixed(2), l.f.toFixed(2), l.t.toFixed(2)]),
+          telemetry.miss_count
+        ];
+        recordedRows.push(row);
+        document.getElementById("log-count").textContent = `${recordedRows.length} baris`;
+      }
+    }
+
+    function appendMissLog(legIdx, errCode) {
+      const list = document.getElementById("miss-log-list");
+      if (list.children.length === 1 && list.children[0].classList.contains("italic")) {
+        list.innerHTML = "";
+      }
+      const errText = errCode === 1 ? "IK Unreachable" : (errCode === 2 ? "Limit Clamped" : "IK Unreachable + Limit");
+      const timeStr = new Date().toLocaleTimeString("id-ID");
+      const item = document.createElement("div");
+      item.className = "px-2 py-1 rounded bg-red-950/50 border border-red-900/60 text-red-300 flex justify-between";
+      item.innerHTML = `<span>[${timeStr}] <b>${LEG_NAMES[legIdx]}</b></span><span>${errText}</span>`;
+      list.prepend(item);
+      if (list.children.length > 30) list.lastChild.remove();
+    }
+
+    function clearMissLogs() {
+      document.getElementById("miss-log-list").innerHTML = `<div class="text-slate-500 italic text-center py-4">Belum ada peringatan miss sudut.</div>`;
+    }
+
+    // =========================================================================
+    // 8. KOMUNIKASI ESP32-S3 (WEBSOCKET & WEB SERIAL)
+    // =========================================================================
+    function sendJSON(payload) {
+      const str = JSON.stringify(payload);
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(str);
+      }
+      if (serialWriter) {
+        const encoder = new TextEncoder();
+        serialWriter.write(encoder.encode(str + "\n")).catch(() => {});
+      }
+    }
+
+    function handleIncomingTelemetry(rawText) {
+      try {
+        const data = JSON.parse(rawText);
+        if (data.imu && Array.isArray(data.legs) && data.legs.length === 6) {
+          telemetry.t = data.t || Date.now();
+          telemetry.gait = data.gait || telemetry.gait;
+          telemetry.imu = data.imu;
+          if (data.pos) telemetry.pos = data.pos;
+          telemetry.legs = data.legs.map(l => ({ ...l, swing: l.f > 22 }));
+          telemetry.miss_count = data.miss_count || 0;
+          updateTelemetryUI();
+        }
+      } catch (e) {
+        // Abaikan baris non-JSON dari Serial
+      }
+    }
+
+    function toggleWebSocket() {
+      const btn = document.getElementById("btn-ws");
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.close();
+        return;
+      }
+      const url = document.getElementById("ws-url").value.trim();
+      try {
+        ws = new WebSocket(url);
+        ws.onopen = () => {
+          isSimMode = false;
+          document.getElementById("toggle-sim").checked = false;
+          btn.textContent = "Disconnect WS";
+          btn.className = "px-2.5 py-1 text-xs font-semibold rounded-md bg-red-600 hover:bg-red-500 text-white transition";
+          setStatusUI("WS TERHUBUNG", "emerald");
+          showToast("WebSocket terhubung ke ESP32-S3", "success");
+        };
+        ws.onmessage = e => handleIncomingTelemetry(e.data);
+        ws.onclose = () => {
+          btn.textContent = "Connect WS";
+          btn.className = "px-2.5 py-1 text-xs font-semibold rounded-md bg-cyan-600 hover:bg-cyan-500 text-white transition";
+          setStatusUI(isSimMode ? "SIMULASI" : "TERPUTUS", isSimMode ? "cyan" : "red");
+        };
+        ws.onerror = () => showToast("Gagal terhubung ke WebSocket ESP32", "error");
+      } catch (err) {
+        showToast("URL WebSocket tidak valid", "error");
+      }
+    }
+
+    async function toggleSerial() {
+      if (!("serial" in navigator)) {
+        showToast("Browser tidak mendukung Web Serial API (gunakan Chrome/Edge)", "error");
+        return;
+      }
+      if (serialPort) {
+        serialKeepReading = false;
+        if (serialReader) await serialReader.cancel().catch(() => {});
+        if (serialWriter) serialWriter.releaseLock();
+        await serialPort.close().catch(() => {});
+        serialPort = null; serialWriter = null;
+        document.getElementById("serial-label").textContent = "USB Serial (115200)";
+        setStatusUI(isSimMode ? "SIMULASI" : "TERPUTUS", isSimMode ? "cyan" : "red");
+        showToast("Koneksi USB Serial diputus", "info");
+        return;
+      }
+      try {
+        serialPort = await navigator.serial.requestPort();
+        await serialPort.open({ baudRate: 115200 });
+        serialWriter = serialPort.writable.getWriter();
+        isSimMode = false;
+        document.getElementById("toggle-sim").checked = false;
+        document.getElementById("serial-label").textContent = "Putus USB Serial";
+        setStatusUI("SERIAL 115200", "emerald");
+        showToast("USB Serial ESP32-S3 terhubung", "success");
+        readSerialLoop();
+      } catch (err) {
+        showToast("Koneksi Serial dibatalkan / gagal", "warn");
+      }
+    }
+
+    async function readSerialLoop() {
+      const decoder = new TextDecoderStream();
+      serialPort.readable.pipeTo(decoder.writable);
+      serialReader = decoder.readable.getReader();
+      serialKeepReading = true;
+      let buffer = "";
+      try {
+        while (serialKeepReading) {
+          const { value, done } = await serialReader.read();
+          if (done) break;
+          buffer += value;
+          const lines = buffer.split("\n");
+          buffer = lines.pop();
+          lines.forEach(line => handleIncomingTelemetry(line.trim()));
+        }
+      } catch (e) {}
+    }
+
+    function setStatusUI(text, color) {
+      const dot = document.getElementById("status-dot");
+      const label = document.getElementById("status-text");
+      label.textContent = text;
+      const map = {
+        cyan: ["bg-cyan-400", "text-cyan-300"],
+        emerald: ["bg-emerald-400", "text-emerald-300"],
+        red: ["bg-red-500", "text-red-400"]
+      };
+      dot.className = `w-2.5 h-2.5 rounded-full animate-pulse ${map[color][0]}`;
+      label.className = `font-semibold ${map[color][1]}`;
+    }
+
+    // =========================================================================
+    // 9. KONTROL USER, KALIBRASI TRIM & EXPORT CSV
+    // =========================================================================
+    function toggleSimMode(checked) {
+      isSimMode = checked;
+      setStatusUI(checked ? "SIMULASI" : "STANDBY", checked ? "cyan" : "red");
+    }
+
+    function setSimTerrain(val) {
+      simTerrain = val;
+      showToast(`Medan simulasi diubah ke: ${val.toUpperCase()}`, "info");
+    }
+
+    function resetArenaPos() {
+      telemetry.pos = { x: 25, y: 60 };
+      telemetry.imu.y = 0;
+      trailPoints = [{ x: 25, y: 60 }];
+      showToast("Posisi arena & jejak direset", "info");
+    }
+
+    function triggerEmergencyStop() {
+      config.vx = 0; config.vy = 0; config.wz = 0;
+      sendJSON({ cmd: "config", ...config, estop: true });
+      showToast("EMERGENCY STOP DIAKTIFKAN! Semua gerak dihentikan.", "error");
+    }
+
+    function setGait(g) {
+      config.gait = g;
+      document.querySelectorAll(".gait-btn").forEach(b => {
+        b.className = "gait-btn py-2 rounded-lg text-xs font-bold bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-700 transition";
+      });
+      document.getElementById(`gait-${g}`).className = "gait-btn py-2 rounded-lg text-xs font-bold bg-cyan-600 text-white border border-cyan-400 transition";
+      sendJSON({ cmd: "config", ...config });
+    }
+
+    function onConfigChange() {
+      config.step_h = parseFloat(document.getElementById("sl-step-h").value);
+      config.stride = parseFloat(document.getElementById("sl-stride").value);
+      config.body_h = parseFloat(document.getElementById("sl-body-h").value);
+      config.speed  = parseFloat(document.getElementById("sl-speed").value);
+      config.imu_en = document.getElementById("chk-imu").checked;
+
+      document.getElementById("val-step-h").textContent = config.step_h.toFixed(1) + " cm";
+      document.getElementById("val-stride").textContent = config.stride.toFixed(1) + " cm";
+      document.getElementById("val-body-h").textContent = config.body_h.toFixed(1) + " cm";
+      document.getElementById("val-speed").textContent  = config.speed.toFixed(1) + "x";
+
+      sendJSON({ cmd: "config", ...config });
+    }
+
+    function setMotion(vx, vy, wz) {
+      config.vx = vx; config.vy = vy; config.wz = wz;
+      sendJSON({ cmd: "config", ...config });
+    }
+
+    function switchPanelTab(tab) {
+      const isCtrl = tab === "ctrl";
+      document.getElementById("panel-ctrl").classList.toggle("hidden", !isCtrl);
+      document.getElementById("panel-trim").classList.toggle("hidden", isCtrl);
+      document.getElementById("tab-btn-ctrl").className = isCtrl
+        ? "py-2.5 text-xs font-bold uppercase tracking-wider text-cyan-400 border-b-2 border-cyan-400 transition"
+        : "py-2.5 text-xs font-bold uppercase tracking-wider text-slate-400 hover:text-slate-200 border-b-2 border-transparent transition";
+      document.getElementById("tab-btn-trim").className = !isCtrl
+        ? "py-2.5 text-xs font-bold uppercase tracking-wider text-cyan-400 border-b-2 border-cyan-400 transition"
+        : "py-2.5 text-xs font-bold uppercase tracking-wider text-slate-400 hover:text-slate-200 border-b-2 border-transparent transition";
+    }
+
+    function loadTrimInputs() {
+      const idx = parseInt(document.getElementById("trim-leg-select").value);
+      document.getElementById("sl-trim-c").value = trims[idx].c;
+      document.getElementById("sl-trim-f").value = trims[idx].f;
+      document.getElementById("sl-trim-t").value = trims[idx].t;
+      updateTrimDisplay();
+    }
+
+    function updateTrimDisplay() {
+      const idx = parseInt(document.getElementById("trim-leg-select").value);
+      trims[idx].c = parseFloat(document.getElementById("sl-trim-c").value);
+      trims[idx].f = parseFloat(document.getElementById("sl-trim-f").value);
+      trims[idx].t = parseFloat(document.getElementById("sl-trim-t").value);
+      document.getElementById("val-trim-c").textContent = trims[idx].c.toFixed(1) + "°";
+      document.getElementById("val-trim-f").textContent = trims[idx].f.toFixed(1) + "°";
+      document.getElementById("val-trim-t").textContent = trims[idx].t.toFixed(1) + "°";
+    }
+
+    function sendTrimToESP() {
+      const leg = parseInt(document.getElementById("trim-leg-select").value);
+      sendJSON({ cmd: "trim", leg, c: trims[leg].c, f: trims[leg].f, t: trims[leg].t });
+      showToast(`Trim ${LEG_NAMES[leg]} dikirim ke ESP32`, "success");
+    }
+
+    function resetCurrentTrim() {
+      const leg = parseInt(document.getElementById("trim-leg-select").value);
+      trims[leg] = { c: 0, f: 0, t: 0 };
+      loadTrimInputs();
+      sendTrimToESP();
+    }
+
+    function toggleRecording() {
+      isRecording = !isRecording;
+      const btn = document.getElementById("btn-record");
+      const label = document.getElementById("rec-label");
+      const dot = document.getElementById("rec-dot");
+      if (isRecording) {
+        btn.className = "flex-1 py-2 px-3 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-bold transition flex items-center justify-center gap-1.5";
+        label.textContent = "Stop Rekam";
+        dot.className = "w-2.5 h-2.5 rounded-full bg-white animate-ping";
+        showToast("Perekaman data telemetri dimulai", "success");
+      } else {
+        btn.className = "flex-1 py-2 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition flex items-center justify-center gap-1.5";
+        label.textContent = "Mulai Rekam";
+        dot.className = "w-2.5 h-2.5 rounded-full bg-white";
+        showToast("Perekaman dihentikan", "info");
+      }
+    }
+
+    function downloadCSV() {
+      if (recordedRows.length === 0) {
+        showToast("Belum ada data terekam. Klik 'Mulai Rekam' terlebih dahulu.", "warn");
+        return;
+      }
+      const legHeaders = Array.from({ length: 6 }, (_, i) => `L${i+1}_C,L${i+1}_F,L${i+1}_T`).join(",");
+      const header = `timestamp,gait,pitch,roll,yaw,pos_x,pos_y,${legHeaders},miss_sudut\n`;
+      const body = recordedRows.map(r => r.join(",")).join("\n");
+      const blob = new Blob([header + body], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `krsri_hexapod_log_${Date.now()}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast(`Berhasil mengunduh ${recordedRows.length} baris CSV`, "success");
+    }
+
+    // =========================================================================
+    // 10. MAIN LOOP (30-60 FPS)
+    // =========================================================================
+    let lastFrameTime = performance.now();
+    function mainLoop(now) {
+      requestAnimationFrame(mainLoop);
+      const dt = Math.min(0.05, (now - lastFrameTime) / 1000);
+      lastFrameTime = now;
+
+      if (isSimMode) {
+        stepSimulation(dt);
+        updateTelemetryUI();
+      }
+
+      updateThreeScene();
+      drawArena2D();
+      drawChart();
+
+      // Hitung Hz telemetri
+      frameCounter++;
+      if (now - lastHzTime >= 1000) {
+        document.getElementById("telemetry-hz").textContent = `${frameCounter} Hz`;
+        frameCounter = 0;
+        lastHzTime = now;
+      }
+    }
+
+    window.onload = function () {
+      initLegCards();
+      initThreeJS();
+      requestAnimationFrame(mainLoop);
+    };
+  </script>
+</body>
+</html>
